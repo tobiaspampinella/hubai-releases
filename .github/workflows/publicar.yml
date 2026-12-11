@@ -107,6 +107,11 @@ jobs:
           done
           sudo apt-get install -y $pkgs
       - run: npm ci
+      - name: Modelos de voz locales (las pruebas de voz los usan)
+        run: |
+          if [ -f scripts/fetch-voice-models.cjs ]; then
+            for i in 1 2 3; do node scripts/fetch-voice-models.cjs && exit 0; sleep 15; done; exit 1
+          fi
       - run: npm test
       - run: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-save --no-package-lock playwright@1.63.0
       - run: node node_modules/electron/install.js
@@ -157,14 +162,31 @@ jobs:
       # Sin scripts de instalación: ninguna dependencia corre código al instalarse.
       - shell: bash
         run: npm ci --ignore-scripts
-      - run: npm test
-      - name: Cargar el cliente OAuth de Google
+      - name: Cargar los clientes OAuth (Google y Microsoft)
         shell: bash
         env:
           HUBAI_GOOGLE_CLIENT_ID: ${{ secrets.HUBAI_GOOGLE_CLIENT_ID }}
           HUBAI_GOOGLE_CLIENT_SECRET: ${{ secrets.HUBAI_GOOGLE_CLIENT_SECRET }}
+          HUBAI_MS_CLIENT_ID: ${{ secrets.HUBAI_MS_CLIENT_ID }}
         run: |
-          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.hubai.oauth={google:{clientId:process.env.HUBAI_GOOGLE_CLIENT_ID||'',clientSecret:process.env.HUBAI_GOOGLE_CLIENT_SECRET||''}};fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.hubai.oauth={...(p.hubai.oauth||{}),google:{clientId:process.env.HUBAI_GOOGLE_CLIENT_ID||'',clientSecret:process.env.HUBAI_GOOGLE_CLIENT_SECRET||''},microsoft:{clientId:process.env.HUBAI_MS_CLIENT_ID||''}};fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+      # Igual que release.yml de centro-de-mando. El instalador empaqueta .build/app (front
+      # minificado y sin comentarios): sin este paso app.asar sale sin main.js y electron-builder corta.
+      - name: Preparar el front del instalador
+        shell: bash
+        run: if [ -f scripts/build-front.cjs ]; then node scripts/build-front.cjs; fi
+      # RTK y FFF en su versión fija (huella SHA-256 verificada) dentro del instalador.
+      - name: Incluir las herramientas de los agentes
+        shell: bash
+        run: if [ -f scripts/fetch-tools.cjs ]; then node scripts/fetch-tools.cjs --platform win32 --arch x64; fi
+      # Modelos de voz locales (desde 0.10.52), con huella SHA-256 verificada.
+      - name: Incluir los modelos de voz locales
+        shell: bash
+        run: |
+          if [ -f scripts/fetch-voice-models.cjs ]; then
+            for i in 1 2 3; do node scripts/fetch-voice-models.cjs && exit 0; sleep 15; done; exit 1
+          fi
+      - run: npm test
       - name: Armar el instalador (sin publicar)
         run: npx electron-builder --win nsis --x64 --publish never
       # La versión nueva tiene que instalarse ENCIMA de la publicada: una sola entrada en
