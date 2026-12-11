@@ -198,9 +198,10 @@ jobs:
         shell: bash
         run: if [ -f scripts/build-front.cjs ]; then node scripts/build-front.cjs; fi
       # RTK y FFF en su versión fija (huella SHA-256 verificada) dentro del instalador.
+      # En PowerShell (como release.yml): en bash, el tar de Git Bash toma «C:» por un servidor remoto.
       - name: Incluir las herramientas de los agentes
-        shell: bash
-        run: if [ -f scripts/fetch-tools.cjs ]; then node scripts/fetch-tools.cjs --platform win32 --arch x64; fi
+        shell: pwsh
+        run: if (Test-Path scripts/fetch-tools.cjs) { node scripts/fetch-tools.cjs --platform win32 --arch x64; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
       # Modelos de voz locales (desde 0.10.52), con huella SHA-256 verificada.
       - name: Incluir los modelos de voz locales
         shell: bash
