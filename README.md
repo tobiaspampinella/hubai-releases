@@ -1,5 +1,7 @@
 # HubAI
 
+**Sitio oficial: [hubai.lat](https://hubai.lat/)** · [Probar la beta](https://hubai.lat/#beta)
+
 HubAI es una app de escritorio para Windows que junta todas tus IAs en un solo asistente personal. Conectás Claude, ChatGPT, Gemini, OpenRouter, Groq o modelos locales (Ollama, LM Studio), y HubAI usa la que corresponde para cada cosa: charlar, planificar tu día, escribir, programar o coordinar varios agentes a la vez.
 
 ## Qué hace
@@ -24,4 +26,4 @@ Necesitás Windows 10 u 11. Una vez instalada, la app se actualiza sola desde ac
 
 ## Sobre este repositorio
 
-Acá se publican solo los instaladores de HubAI. Cada versión trae sus novedades y la huella SHA-256 del instalador para que puedas verificarlo.
+Acá se publican solo los instaladores de HubAI. Novedades, preguntas frecuentes y la beta están en [hubai.lat](https://hubai.lat/). Cada versión trae sus novedades y la huella SHA-256 del instalador para que puedas verificarlo.
