@@ -288,6 +288,35 @@ jobs:
           Start-Sleep 5
           if (Test-Path $app.FullName) { throw 'La desinstalación dejó la app' }
           'Instalación, arranque y desinstalación: OK'
+      # Rendimiento en Windows real (fase 3.10): RAM de cada proceso en reposo, segundos hasta la
+      # interfaz usable y tamaño del instalador; después, búsqueda de memoria y voz local (los modelos
+      # ya están en .build/voice-models para las pruebas). Topes en docs/PERFORMANCE.md de centro-de-mando.
+      # PERF_BUDGET=1 corta la publicación si algo se pasa del presupuesto.
+      - name: Rendimiento en Windows (presupuesto)
+        shell: pwsh
+        # Primera tanda: solo mide (no corta la publicación) para fijar los topes con datos reales.
+        continue-on-error: true
+        env:
+          HUBAI_API_URL: 'off'
+          PERF_PROFILE: windows
+          PERF_BUDGET: '0'
+          PERF_IDLE_MS: '15000'
+          PERF_RUNS: '2'
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          if (-not (Test-Path test/e2e/perf-core.js)) { 'Esta versión no trae la medición para Windows.'; exit 0 }
+          npm install --no-save --no-package-lock playwright@1.63.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PERF_INSTALLER = (Get-ChildItem dist -Filter '*-setup.exe' | Select-Object -First 1).FullName
+          $env:PERF_OUT = Join-Path $env:RUNNER_TEMP 'perf-windows.json'
+          node test/e2e/perf.js
+          $ui = $LASTEXITCODE
+          $env:PERF_OUT = Join-Path $env:RUNNER_TEMP 'perf-core-windows.json'
+          node test/e2e/perf-core.js
+          $core = $LASTEXITCODE
+          if ($ui -or $core) { throw "Rendimiento en Windows fuera de presupuesto (interfaz: $ui, núcleo: $core)" }
       - name: Juntar los archivos para publicar
         shell: pwsh
         run: |
@@ -316,6 +345,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: write # solo para borrar la caché de este armado al final
     steps:
       - uses: actions/cache/restore@v4
         with:
@@ -363,3 +393,9 @@ jobs:
           echo "sha512 del instalador subido = latest.yml: OK."
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           echo "Publicada $TAG (SHA-256 $sum)."
+      # El instalador (~270 MB) viajó de «armar» a «publicar» por la caché: ya publicado, se borra
+      # para no llenar el tope de 10 GB de cachés del repo (si falla, GitHub la borra sola a los 7 días).
+      - name: Borrar la caché del instalador
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh cache delete "instalador-${{ github.run_id }}-${{ github.run_attempt }}" --repo "$GITHUB_REPOSITORY" || true
