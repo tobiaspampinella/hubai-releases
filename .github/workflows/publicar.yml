@@ -294,12 +294,10 @@ jobs:
       # PERF_BUDGET=1 corta la publicación si algo se pasa del presupuesto.
       - name: Rendimiento en Windows (presupuesto)
         shell: pwsh
-        # Primera tanda: solo mide (no corta la publicación) para fijar los topes con datos reales.
-        continue-on-error: true
         env:
           HUBAI_API_URL: 'off'
           PERF_PROFILE: windows
-          PERF_BUDGET: '0'
+          PERF_BUDGET: '1'
           PERF_IDLE_MS: '15000'
           PERF_RUNS: '2'
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
