@@ -184,14 +184,19 @@ jobs:
       # Sin scripts de instalación: ninguna dependencia corre código al instalarse.
       - shell: bash
         run: npm ci --ignore-scripts
-      - name: Cargar los clientes OAuth (Google y Microsoft)
+      # GitHub (inicio de sesión del MCP oficial, que Builder también usa para los PR) y Hugging Face
+      # (IA e imágenes gratis): sin sus secretos la app cae a pegar un token, como antes.
+      - name: Cargar los clientes OAuth (Google, Microsoft, GitHub y Hugging Face)
         shell: bash
         env:
           HUBAI_GOOGLE_CLIENT_ID: ${{ secrets.HUBAI_GOOGLE_CLIENT_ID }}
           HUBAI_GOOGLE_CLIENT_SECRET: ${{ secrets.HUBAI_GOOGLE_CLIENT_SECRET }}
           HUBAI_MS_CLIENT_ID: ${{ secrets.HUBAI_MS_CLIENT_ID }}
+          HUBAI_GITHUB_CLIENT_ID: ${{ secrets.HUBAI_GITHUB_CLIENT_ID }}
+          HUBAI_GITHUB_CLIENT_SECRET: ${{ secrets.HUBAI_GITHUB_CLIENT_SECRET }}
+          HUBAI_HF_CLIENT_ID: ${{ secrets.HUBAI_HF_CLIENT_ID }}
         run: |
-          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.hubai.oauth={...(p.hubai.oauth||{}),google:{clientId:process.env.HUBAI_GOOGLE_CLIENT_ID||'',clientSecret:process.env.HUBAI_GOOGLE_CLIENT_SECRET||''},microsoft:{clientId:process.env.HUBAI_MS_CLIENT_ID||''}};fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));const e=process.env;p.hubai.oauth={...(p.hubai.oauth||{}),google:{clientId:e.HUBAI_GOOGLE_CLIENT_ID||'',clientSecret:e.HUBAI_GOOGLE_CLIENT_SECRET||''},microsoft:{clientId:e.HUBAI_MS_CLIENT_ID||''},github:{clientId:e.HUBAI_GITHUB_CLIENT_ID||'',clientSecret:e.HUBAI_GITHUB_CLIENT_SECRET||''},huggingface:{clientId:e.HUBAI_HF_CLIENT_ID||''}};fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');for(const k of ['google','microsoft','github','huggingface'])console.log(k+': '+(p.hubai.oauth[k].clientId?'cargado':'sin secreto'))"
       # Igual que release.yml de centro-de-mando. El instalador empaqueta .build/app (front
       # minificado y sin comentarios): sin este paso app.asar sale sin main.js y electron-builder corta.
       - name: Preparar el front del instalador
