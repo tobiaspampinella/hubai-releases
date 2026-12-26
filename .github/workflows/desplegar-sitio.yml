@@ -1,0 +1,101 @@
+# Publica el sitio (hubai.lat) desde este repo PÚBLICO (Actions gratis), con el código del
+# repo privado tobiaspampinella/hubai-web. Es el mismo despliegue que «Build y deploy» de
+# hubai-web, para cuando ese repo se queda sin minutos de Actions.
+#
+# Solo corre a mano («Run workflow»): nunca por horario ni por pull requests de terceros.
+#
+# Secretos de este repo (los registros son públicos: ninguno se imprime):
+# - SITE_SOURCE_TOKEN: token de GitHub de grano fino con «Contents: Read-only» sobre hubai-web.
+#   Si no está, se prueba con SOURCE_TOKEN (sirve si ese token también tiene acceso a hubai-web).
+# - CLOUDFLARE_API_TOKEN y CLOUDFLARE_ACCOUNT_ID: los mismos del entorno production de hubai-web
+#   (permiso «Cloudflare Pages: Edit»).
+name: Desplegar sitio
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Rama o commit de hubai-web a desplegar'
+        required: false
+        default: main
+
+permissions: {}
+
+concurrency:
+  group: desplegar-sitio
+  cancel-in-progress: false
+
+env:
+  SITE_REPO: tobiaspampinella/hubai-web
+  SITE_REF: ${{ inputs.ref || 'main' }}
+
+jobs:
+  armar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - name: ¿Está el token del código del sitio?
+        env:
+          SITE_TOKEN: ${{ secrets.SITE_SOURCE_TOKEN || secrets.SOURCE_TOKEN }}
+        run: |
+          if [ -z "$SITE_TOKEN" ]; then
+            echo "::error::Falta el secreto SITE_SOURCE_TOKEN (token de solo lectura sobre hubai-web)."
+            exit 1
+          fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $SITE_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$SITE_REPO")
+          if [ "$code" != "200" ]; then
+            echo "::error::El token no puede leer $SITE_REPO (HTTP $code). Creá SITE_SOURCE_TOKEN con «Contents: Read-only» sobre hubai-web, o sumá hubai-web al SOURCE_TOKEN."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ env.SITE_REPO }}
+          ref: ${{ env.SITE_REF }}
+          token: ${{ secrets.SITE_SOURCE_TOKEN || secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.x
+      - run: bun run build
+      - run: test -f dist/_worker.js || { echo "::error::dist no tiene _worker.js"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sitio
+          path: dist
+          include-hidden-files: true
+          retention-days: 3
+
+  desplegar:
+    needs: armar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: ¿Están los secretos de Cloudflare?
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Faltan los secretos CLOUDFLARE_API_TOKEN y CLOUDFLARE_ACCOUNT_ID en este repo."
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: sitio
+          path: dist
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Publicar en Cloudflare Pages (hubai-web, producción)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SHA: ${{ needs.armar.outputs.sha }}
+        run: npx --yes wrangler@4 pages deploy dist --project-name=hubai-web --branch=main --commit-hash="$SHA" --commit-message="deploy ${SHA::7} desde hubai-releases" --commit-dirty=true
