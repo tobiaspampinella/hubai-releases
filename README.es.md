@@ -45,8 +45,8 @@ Preguntá una vez y dejá que Automático elija, o fijá el modelo que quieras. 
 Builder planifica, escribe, prueba y ejecuta código en la carpeta de tu proyecto. Revisás los cambios lado a lado y después creás ramas, commits y pull requests sin salir de la app. De fábrica, nada llega a tus archivos ni a GitHub sin tu OK.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="media/builder-dark.png">
-  <img src="media/builder-light.png" alt="Builder de HubAI, donde un equipo de agentes arma apps, sitios y juegos" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="media/builder-es-dark.png">
+  <img src="media/builder-es-light.png" alt="Builder de HubAI, donde un equipo de agentes arma apps, sitios y juegos" width="100%">
 </picture>
 
 ### Poner a trabajar a un equipo de bots
@@ -54,8 +54,8 @@ Builder planifica, escribe, prueba y ejecuta código en la carpeta de tu proyect
 Contá qué bot necesitás y HubAI lo arma con vos. Desde el mismo cuadro le hablás a un bot, a un chat grupal o a un equipo entero.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="media/teams-dark.png">
-  <img src="media/teams-light.png" alt="Teams de HubAI con tres bots: Research, Sales y Content" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="media/teams-es-dark.png">
+  <img src="media/teams-es-light.png" alt="Teams de HubAI con tres bots: Investigación, Ventas y Contenido" width="100%">
 </picture>
 
 ### Y el resto de tu día
@@ -100,7 +100,7 @@ Es una alternativa a usarlos por separado. HubAI no reemplaza a los modelos: los
 El instalador de la beta se descarga gratis. Los proveedores de IA pagos te cobran aparte lo que uses. Los planes de HubAI se anuncian con el lanzamiento.
 
 **¿En qué idioma está la app?**
-La interfaz está en español. El asistente puede conversar con vos en español, inglés y otros idiomas.
+En español y en inglés. La app abre en español y lo cambiás en **Ajustes › General › Idioma**. El asistente también puede conversar con vos en otros idiomas.
 
 **¿Es de código abierto?**
 No. En este repositorio están los instaladores, las notas de cada versión y esta página. El código fuente es privado.

@@ -45,8 +45,8 @@ Ask once and let Auto choose, or pin the model you want. Every answer says which
 Builder plans, writes, tests and runs code in your project folder. You review the changes side by side, then create branches, commits and pull requests without leaving the app. By default, nothing reaches your files or GitHub without your OK.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="media/builder-dark.png">
-  <img src="media/builder-light.png" alt="HubAI Builder, where a team of agents builds apps, sites and games" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="media/builder-en-dark.png">
+  <img src="media/builder-en-light.png" alt="HubAI Builder, where a team of agents builds apps, sites and games" width="100%">
 </picture>
 
 ### Put a team of bots to work
@@ -54,8 +54,8 @@ Builder plans, writes, tests and runs code in your project folder. You review th
 Describe the bot you need and HubAI sets it up with you. Talk to one bot, a group chat or a whole team from the same box.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="media/teams-dark.png">
-  <img src="media/teams-light.png" alt="HubAI Teams with three bots: Research, Sales and Content" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="media/teams-en-dark.png">
+  <img src="media/teams-en-light.png" alt="HubAI Teams with three bots: Research, Sales and Content" width="100%">
 </picture>
 
 ### And the rest of your day
@@ -100,7 +100,7 @@ It is an alternative to using them separately. HubAI does not replace the models
 The beta installer is free to download. Paid AI providers charge you separately for what you use. HubAI plans will be announced at launch.
 
 **Is the app in English?**
-The assistant can chat with you in English and other languages. Most of the interface is still in Spanish, as the screenshots show.
+English and Spanish. The app opens in Spanish: to switch it, go to **Ajustes › General › Idioma** and choose **English**. The assistant can also chat with you in other languages.
 
 **Is it open source?**
 No. This repository hosts the installers, the release notes and this page. The source code is private.
