@@ -1,0 +1,156 @@
+name: Desplegar backend
+
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'revisar = no cambia nada; publicar = migraciones y API desde main'
+        type: choice
+        options: [revisar, publicar]
+        default: revisar
+      ref:
+        description: 'Rama o commit a revisar (publicar usa siempre main)'
+        required: false
+        default: main
+
+permissions: {}
+
+concurrency:
+  group: desplegar-backend
+  cancel-in-progress: false
+
+env:
+  APP_REPO: tobiaspampinella/centro-de-mando
+  API_URL: https://api.hubai.lat
+  WRANGLER_SEND_METRICS: 'false'
+  CI: 'true'
+
+jobs:
+  desplegar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ env.APP_REPO }}
+          ref: ${{ inputs.modo == 'publicar' && 'main' || inputs.ref || 'main' }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Commit
+        run: git rev-parse HEAD
+      - name: Instalar y probar
+        run: |
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/ci.log" 2>&1 || { echo "::error::npm ci falló"; exit 1; }
+          npm test > "$RUNNER_TEMP/test.log" 2>&1 || { grep -E '^\s*(not ok|✖)' "$RUNNER_TEMP/test.log" | head -20; echo "::error::Fallaron las pruebas del servidor"; exit 1; }
+          grep -E '^(#|ℹ) (tests|pass|fail)' "$RUNNER_TEMP/test.log"
+      - name: Permisos y recursos existentes
+        id: res
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Faltan CLOUDFLARE_API_TOKEN o CLOUDFLARE_ACCOUNT_ID"; exit 1; }
+          api() { curl -sS -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/$1"; }
+          api 'd1/database?name=hubai' > "$RUNNER_TEMP/d1.json"
+          api 'storage/kv/namespaces?per_page=100' > "$RUNNER_TEMP/kv.json"
+          api 'workers/scripts/hubai-api/settings' > "$RUNNER_TEMP/worker.json"
+          bad=0
+          for f in d1:D1 kv:'Workers KV Storage' worker:'Workers Scripts'; do
+            if jq -e '.success == true' "$RUNNER_TEMP/${f%%:*}.json" > /dev/null; then echo "${f#*:}: acceso OK"; else echo "::error::El token de Cloudflare no tiene acceso a ${f#*:}"; bad=1; fi
+          done
+          [ "$bad" = 0 ] || exit 1
+          D1=$(jq -r '[.result[] | select(.name == "hubai")][0].uuid // ""' "$RUNNER_TEMP/d1.json")
+          KV=$(jq -r '[.result[] | select(.title == "hubai-config")][0].id // ""' "$RUNNER_TEMP/kv.json")
+          [ -n "$D1" ] && [ -n "$KV" ] || { echo "::error::No encontré la base hubai o el KV hubai-config"; exit 1; }
+          echo "::add-mask::$D1"
+          echo "::add-mask::$KV"
+          sed -i "s/REEMPLAZAR-con-el-id-de-wrangler-d1-create/$D1/; s/REEMPLAZAR-con-el-id-de-wrangler-kv-namespace-create/$KV/" wrangler.toml
+          grep -q "$D1" wrangler.toml && grep -q "$KV" wrangler.toml
+          echo "kv=$KV" >> "$GITHUB_OUTPUT"
+      - name: Configuración actual y migraciones pendientes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          KV: ${{ steps.res.outputs.kv }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/comparar.mjs" <<'JS'
+          import { readFileSync } from 'node:fs';
+          const live = JSON.parse(readFileSync(process.argv[2], 'utf8')).result.bindings;
+          const toml = readFileSync('wrangler.toml', 'utf8');
+          const block = toml.slice(toml.indexOf('[vars]')).split(/\n\[/)[0];
+          const next = Object.fromEntries([...block.matchAll(/^([A-Z0-9_]+)\s*=\s*"(.*)"\s*$/gm)].map((m) => [m[1], m[2]]));
+          const vars = live.filter((b) => b.type === 'plain_text');
+          const lost = vars.filter((b) => b.text && !(b.name in next)).map((b) => b.name);
+          const changed = vars.filter((b) => b.name in next && next[b.name] !== b.text).map((b) => b.name);
+          console.log(`Variables que se perderían: ${lost.join(', ') || 'ninguna'}`);
+          console.log(`Variables que cambiarían de valor: ${changed.join(', ') || 'ninguna'}`);
+          const secrets = new Set(live.filter((b) => b.type === 'secret_text').map((b) => b.name));
+          const missing = ['TOKEN_SECRET', 'LICENSE_PEPPER', 'ENTITLEMENT_PRIVATE_KEY'].filter((n) => !secrets.has(n));
+          console.log(`Secretos internos que faltan: ${missing.join(', ') || 'ninguno'}`);
+          console.log(`Clave de memoria: ${secrets.has('MEMORY_KEK') ? 'presente' : 'falta'}`);
+          if (lost.length || changed.length || missing.length) { console.log('::error::La configuración de producción no coincide: no sigo.'); process.exit(1); }
+          JS
+          npx --no-install wrangler d1 migrations list hubai --remote > "$RUNNER_TEMP/mig.log" 2>&1 || { echo "::error::No pude leer las migraciones"; exit 1; }
+          echo "Migraciones pendientes:"
+          grep -oE '[0-9]{4}_[a-z_]+\.sql' "$RUNNER_TEMP/mig.log" | sort -u || echo "ninguna"
+          node "$RUNNER_TEMP/comparar.mjs" "$RUNNER_TEMP/worker.json"
+      - name: Migraciones de la base
+        if: inputs.modo == 'publicar'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          echo "Punto de restauración: $(date -u +%FT%TZ)"
+          npx --no-install wrangler d1 migrations apply hubai --remote > "$RUNNER_TEMP/apply.log" 2>&1 || { tail -30 "$RUNNER_TEMP/apply.log"; echo "::error::Fallaron las migraciones"; exit 1; }
+          echo "Migraciones aplicadas"
+      - name: Publicar la API
+        if: inputs.modo == 'publicar'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --no-install wrangler deploy > "$RUNNER_TEMP/deploy.log" 2>&1 || { grep -vE '^\s*env\.' "$RUNNER_TEMP/deploy.log" | tail -30; echo "::error::No se pudo publicar la API"; exit 1; }
+          echo "API publicada"
+      - name: Clave de memoria (solo si nunca se creó)
+        if: inputs.modo == 'publicar'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          KV: ${{ steps.res.outputs.kv }}
+        run: |
+          set -euo pipefail
+          W="npx --no-install wrangler"
+          has=$(jq -r '[.result.bindings[] | select(.type == "secret_text" and .name == "MEMORY_KEK")] | length' "$RUNNER_TEMP/worker.json")
+          code=$(curl -sS -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces/$KV/values/memory_kek_initialized")
+          case "$code" in 200|404) ;; *) echo "::error::No pude leer la marca de la clave de memoria: no toco nada."; exit 1;; esac
+          if [ "$has" = 0 ] && [ "$code" = 404 ]; then
+            v=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64url"))')
+            echo "::add-mask::$v"
+            printf '%s' "$v" | $W secret put MEMORY_KEK > /dev/null
+            echo "Clave de memoria creada"
+          fi
+          if [ "$code" = 404 ]; then
+            $W kv key put --namespace-id="$KV" --remote memory_kek_initialized "$(date -u +%FT%TZ)" > /dev/null
+          fi
+      - name: Comprobar la API
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -sS -m 15 "$API_URL/v1/health" | grep -q '"service":"hubai"'; then
+              echo "API responde · /v1/me/contact sin sesión: $(curl -sS -m 15 -o /dev/null -w '%{http_code}' "$API_URL/v1/me/contact")"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::La API no responde"
+          exit 1
