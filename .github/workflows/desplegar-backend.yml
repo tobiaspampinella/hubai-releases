@@ -146,10 +146,16 @@ jobs:
       - name: Comprobar la API
         run: |
           for i in 1 2 3 4 5 6; do
-            if curl -sS -m 15 "$API_URL/v1/health" | grep -q '"service":"hubai"'; then
+            code=$(curl -sS -m 15 -D "$RUNNER_TEMP/h.txt" -o "$RUNNER_TEMP/b.txt" -w '%{http_code}' "$API_URL/v1/health" || true)
+            if grep -q '"service":"hubai"' "$RUNNER_TEMP/b.txt" 2>/dev/null; then
               echo "API responde · /v1/me/contact sin sesión: $(curl -sS -m 15 -o /dev/null -w '%{http_code}' "$API_URL/v1/me/contact")"
               exit 0
             fi
+            if [ "$code" = 403 ] && grep -qi '^cf-mitigated:' "$RUNNER_TEMP/h.txt"; then
+              echo "::warning::La protección contra bots de Cloudflare no deja comprobar la API desde GitHub: comprobala desde afuera."
+              exit 0
+            fi
+            echo "Intento $i: HTTP $code"
             sleep 10
           done
           echo "::error::La API no responde"
