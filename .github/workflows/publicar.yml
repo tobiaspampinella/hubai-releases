@@ -171,10 +171,9 @@ jobs:
           HUBAI_GOOGLE_CLIENT_SECRET: ${{ secrets.HUBAI_GOOGLE_CLIENT_SECRET }}
           HUBAI_MS_CLIENT_ID: ${{ secrets.HUBAI_MS_CLIENT_ID }}
           HUBAI_GITHUB_CLIENT_ID: ${{ secrets.HUBAI_GITHUB_CLIENT_ID }}
-          HUBAI_GITHUB_CLIENT_SECRET: ${{ secrets.HUBAI_GITHUB_CLIENT_SECRET }}
           HUBAI_HF_CLIENT_ID: ${{ secrets.HUBAI_HF_CLIENT_ID }}
         run: |
-          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));const e=process.env;p.hubai.oauth={...(p.hubai.oauth||{}),google:{clientId:e.HUBAI_GOOGLE_CLIENT_ID||'',clientSecret:e.HUBAI_GOOGLE_CLIENT_SECRET||''},microsoft:{clientId:e.HUBAI_MS_CLIENT_ID||''},github:{clientId:e.HUBAI_GITHUB_CLIENT_ID||'',clientSecret:e.HUBAI_GITHUB_CLIENT_SECRET||''},huggingface:{clientId:e.HUBAI_HF_CLIENT_ID||''}};fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');for(const k of ['google','microsoft','github','huggingface'])console.log(k+': '+(p.hubai.oauth[k].clientId?'cargado':'sin secreto'))"
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));const e=process.env;p.hubai.oauth={...(p.hubai.oauth||{}),google:{clientId:e.HUBAI_GOOGLE_CLIENT_ID||'',clientSecret:e.HUBAI_GOOGLE_CLIENT_SECRET||''},microsoft:{clientId:e.HUBAI_MS_CLIENT_ID||''},github:{clientId:e.HUBAI_GITHUB_CLIENT_ID||''},huggingface:{clientId:e.HUBAI_HF_CLIENT_ID||''}};fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');for(const k of ['google','microsoft','github','huggingface'])console.log(k+': '+(p.hubai.oauth[k].clientId?'cargado':'sin secreto'))"
       - name: Preparar el front del instalador
         shell: bash
         run: if [ -f scripts/build-front.cjs ]; then node scripts/build-front.cjs; fi
