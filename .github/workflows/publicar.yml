@@ -9,11 +9,16 @@ on:
         description: 'Rama o commit de centro-de-mando a publicar'
         required: false
         default: main
+      prueba:
+        description: 'Solo probar: arma y prueba todo, no publica'
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
 concurrency:
-  group: publicar
+  group: publicar${{ inputs.prueba && '-prueba' || '' }}
   cancel-in-progress: false
 
 env:
@@ -71,12 +76,16 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          PRUEBA: ${{ inputs.prueba }}
         run: |
           v="v$(node -p "require('./package.json').version")"
           echo "tag=$v" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           pub="$(gh release view "$v" --repo "$GITHUB_REPOSITORY" --json assets,isDraft --jq '[.isDraft, (.assets|map(.name)|join(","))]|@tsv' 2>/dev/null || true)"
-          if [[ "$pub" == false*latest.yml* ]]; then
+          if [[ "$PRUEBA" == true ]]; then
+            echo "Prueba de $v ($(git rev-parse --short HEAD)): no se publica."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$pub" == false*latest.yml* ]]; then
             echo "La versión $v ya está publicada: no hay nada que hacer."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -85,10 +94,27 @@ jobs:
           fi
 
   e2e:
+    name: e2e (${{ matrix.tanda }})
     needs: revisar
     if: needs.revisar.outputs.skip == 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tanda: unitarias
+          - tanda: armazón
+            recorridos: ui-shell
+          - tanda: auditoría
+            recorridos: ui-audit
+          - tanda: modelo y Directo
+            recorridos: model-lock directo-seguro
+          - tanda: bienvenida y chat
+            recorridos: setup chat-real
+          - tanda: panel y rendimiento
+            recorridos: ui-panel
+            rendimiento: true
     permissions:
       contents: read
     steps:
@@ -102,6 +128,7 @@ jobs:
         with:
           node-version: 22
       - name: Bibliotecas de Electron y xvfb
+        if: matrix.recorridos
         run: |
           sudo apt-get update
           pkgs="xvfb libnss3 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libxshmfence1"
@@ -116,19 +143,25 @@ jobs:
             for i in 1 2 3; do node scripts/fetch-voice-models.cjs && exit 0; sleep 15; done; exit 1
           fi
       - run: npm test
+        if: matrix.tanda == 'unitarias'
       - run: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-save --no-package-lock playwright@1.63.0
+        if: matrix.recorridos
       - run: node node_modules/electron/install.js
-      - name: Recorridos críticos (bienvenida, modelo elegido, chat, armazón, Directo, auditoría de interfaz, panel)
+        if: matrix.recorridos
+      - name: Recorridos críticos
+        if: matrix.recorridos
         env:
+          RECORRIDOS: ${{ matrix.recorridos }}
           UI_SIZES: 1120x760
           HUBAI_API_URL: 'off'
         run: |
-          for t in setup model-lock chat-real ui-shell directo-seguro ui-audit ui-panel; do
+          for t in $RECORRIDOS; do
             echo "::group::$t"
             xvfb-run -a -s "-screen 0 1600x1200x24" node "test/e2e/$t.js"
             echo "::endgroup::"
           done
       - name: Rendimiento (presupuesto)
+        if: matrix.rendimiento
         env:
           HUBAI_API_URL: 'off'
           PERF_BUDGET: '1'
@@ -186,7 +219,6 @@ jobs:
           if [ -f scripts/fetch-voice-models.cjs ]; then
             for i in 1 2 3; do node scripts/fetch-voice-models.cjs && exit 0; sleep 15; done; exit 1
           fi
-      - run: npm test
       - name: Armar el instalador (sin publicar)
         run: npx electron-builder --win nsis --x64 --publish never
       - name: Probar la actualización sobre la versión anterior
@@ -227,10 +259,14 @@ jobs:
           Start-Sleep 5
       - name: Probar la instalación en Windows
         shell: pwsh
+        env:
+          PERF_WIN_INSTALLER_MB: '170'
         run: |
           $ErrorActionPreference = 'Stop'
           $setup = Get-ChildItem dist -Filter '*-setup.exe' | Select-Object -First 1
           "Instalador: $($setup.Name) ($([math]::Round($setup.Length/1MB,1)) MB)"
+          $max = [int]$env:PERF_WIN_INSTALLER_MB
+          if ($setup.Length/1MB -gt $max) { throw "El instalador pesa más de $max MB" }
           "SHA-256: $((Get-FileHash $setup.FullName -Algorithm SHA256).Hash)"
           "Firma digital: $((Get-AuthenticodeSignature $setup.FullName).Status) (sin certificado: Windows muestra SmartScreen)"
           try {
@@ -263,29 +299,6 @@ jobs:
           Start-Sleep 5
           if (Test-Path $app.FullName) { throw 'La desinstalación dejó la app' }
           'Instalación, arranque y desinstalación: OK'
-      - name: Rendimiento en Windows (presupuesto)
-        shell: pwsh
-        env:
-          HUBAI_API_URL: 'off'
-          PERF_PROFILE: windows
-          PERF_BUDGET: '1'
-          PERF_IDLE_MS: '15000'
-          PERF_RUNS: '2'
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-        run: |
-          if (-not (Test-Path test/e2e/perf-core.js)) { 'Esta versión no trae la medición para Windows.'; exit 0 }
-          npm install --no-save --no-package-lock playwright@1.63.0
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node node_modules/electron/install.js
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:PERF_INSTALLER = (Get-ChildItem dist -Filter '*-setup.exe' | Select-Object -First 1).FullName
-          $env:PERF_OUT = Join-Path $env:RUNNER_TEMP 'perf-windows.json'
-          node test/e2e/perf.js
-          $ui = $LASTEXITCODE
-          $env:PERF_OUT = Join-Path $env:RUNNER_TEMP 'perf-core-windows.json'
-          node test/e2e/perf-core.js
-          $core = $LASTEXITCODE
-          if ($ui -or $core) { throw "Rendimiento en Windows fuera de presupuesto (interfaz: $ui, núcleo: $core)" }
       - name: Juntar los archivos para publicar
         shell: pwsh
         run: |
@@ -305,9 +318,96 @@ jobs:
           key: instalador-${{ github.run_id }}-${{ github.run_attempt }}
           enableCrossOsArchive: true
 
-  publicar:
-    needs: [revisar, e2e, armar]
+  pruebas-windows:
+    needs: revisar
     if: needs.revisar.outputs.skip == 'false'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.revisar.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - shell: bash
+        run: npm ci --ignore-scripts
+      - name: Preparar el front del instalador
+        shell: bash
+        run: if [ -f scripts/build-front.cjs ]; then node scripts/build-front.cjs; fi
+      - name: Incluir las herramientas de los agentes
+        shell: pwsh
+        run: if (Test-Path scripts/fetch-tools.cjs) { node scripts/fetch-tools.cjs --platform win32 --arch x64; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+      - name: Incluir los modelos de voz locales
+        shell: bash
+        run: |
+          if [ -f scripts/fetch-voice-models.cjs ]; then
+            for i in 1 2 3; do node scripts/fetch-voice-models.cjs && exit 0; sleep 15; done; exit 1
+          fi
+      - run: npm test
+
+  rendimiento-windows:
+    needs: revisar
+    if: needs.revisar.outputs.skip == 'false'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.revisar.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - shell: bash
+        run: npm ci --ignore-scripts
+      - name: Preparar el front del instalador
+        shell: bash
+        run: if [ -f scripts/build-front.cjs ]; then node scripts/build-front.cjs; fi
+      - name: Incluir las herramientas de los agentes
+        shell: pwsh
+        run: if (Test-Path scripts/fetch-tools.cjs) { node scripts/fetch-tools.cjs --platform win32 --arch x64; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+      - name: Incluir los modelos de voz locales
+        shell: bash
+        run: |
+          if [ -f scripts/fetch-voice-models.cjs ]; then
+            for i in 1 2 3; do node scripts/fetch-voice-models.cjs && exit 0; sleep 15; done; exit 1
+          fi
+      - name: Rendimiento en Windows (presupuesto)
+        shell: pwsh
+        env:
+          HUBAI_API_URL: 'off'
+          PERF_PROFILE: windows
+          PERF_BUDGET: '1'
+          PERF_IDLE_MS: '15000'
+          PERF_RUNS: '2'
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          if (-not (Test-Path test/e2e/perf-core.js)) { 'Esta versión no trae la medición para Windows.'; exit 0 }
+          npm install --no-save --no-package-lock playwright@1.63.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PERF_OUT = Join-Path $env:RUNNER_TEMP 'perf-windows.json'
+          node test/e2e/perf.js
+          $ui = $LASTEXITCODE
+          $env:PERF_OUT = Join-Path $env:RUNNER_TEMP 'perf-core-windows.json'
+          node test/e2e/perf-core.js
+          $core = $LASTEXITCODE
+          if ($ui -or $core) { throw "Rendimiento en Windows fuera de presupuesto (interfaz: $ui, núcleo: $core)" }
+
+  publicar:
+    needs: [revisar, e2e, armar, pruebas-windows, rendimiento-windows]
+    if: needs.revisar.outputs.skip == 'false' && !inputs.prueba
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -315,9 +415,11 @@ jobs:
       actions: write
     steps:
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: instalador
         with:
           path: release-out
           key: instalador-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: instalador-${{ github.run_id }}-
           enableCrossOsArchive: true
           fail-on-cache-miss: true
       - name: Publicar (borrador → archivos → publicado)
@@ -361,4 +463,4 @@ jobs:
       - name: Borrar la caché del instalador
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "instalador-${{ github.run_id }}-${{ github.run_attempt }}" --repo "$GITHUB_REPOSITORY" || true
+        run: gh cache delete "${{ steps.instalador.outputs.cache-matched-key }}" --repo "$GITHUB_REPOSITORY" || true
